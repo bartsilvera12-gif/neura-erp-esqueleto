@@ -208,7 +208,8 @@ export async function POST(request: NextRequest) {
     else cfgQ = cfgQ.eq("historico", false);
     // Las notas de exportación (salen de una factura de exportación) usan solo timbrados
     // de exportación; las demás, solo los generales: así la numeración no se mezcla.
-    cfgQ = cfgQ.eq("tipo", body.factura_id ? "exportacion" : "general");
+    // Si se eligió un punto/timbrado a mano, se respeta (cualquier tipo habilitado).
+    if (!body.timbrado_config_id) cfgQ = cfgQ.eq("tipo", body.factura_id ? "exportacion" : "general");
     const cfgRes = await cfgQ.order("punto_expedicion").limit(1);
     const cfg = ((cfgRes.data ?? [])[0] ?? null) as
       | { id: string; timbrado: string; establecimiento: string; punto_expedicion: string; proximo_numero: number; modo_prueba: boolean; proximo_numero_prueba: number; vigencia_desde: string | null; vigencia_hasta: string | null; historico: boolean | null }

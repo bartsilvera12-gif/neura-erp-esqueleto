@@ -127,9 +127,13 @@ export default function EmitirNRPage() {
     const tipo = facturaId ? "exportacion" : "general";
     // Timbrado histórico (regularización): solo si la factura de origen es de ese mismo timbrado.
     const timbradoFactura = docs.facturas.find((f) => f.id === facturaId)?.timbrado ?? null;
-    const lista = todosTimbrados.filter(
-      (t) => (t.tipo ?? "general") === tipo && (!t.historico || (!!timbradoFactura && t.timbrado === timbradoFactura))
-    );
+    // Desde una factura se puede elegir cualquier punto habilitado (ej. 001-004 o 001-005); el de exportación va primero.
+    const lista = todosTimbrados
+      .filter(
+        (t) =>
+          (facturaId || (t.tipo ?? "general") === tipo) && (!t.historico || (!!timbradoFactura && t.timbrado === timbradoFactura))
+      )
+      .sort((a, b) => Number((b.tipo ?? "general") === tipo) - Number((a.tipo ?? "general") === tipo));
     setTimbrados(lista);
     // Si la factura es del timbrado histórico, la nota sale con el timbrado histórico.
     setTimbradoId((prev) => {
