@@ -62,6 +62,7 @@ export const SECCIONES_POR_MODULO: Record<string, SeccionModulo[]> = {
     { href: "/produccion/tableros", label: "Catálogo de tableros" },
     { href: "/produccion/herrajes", label: "Catálogo de herrajes" },
     { href: "/produccion/contratistas", label: "Contratistas" },
+    { href: "/produccion/contratos", label: "Contratos" },
     { href: "/produccion/gastos", label: "Gastos" },
     { href: "/produccion/libro-compras", label: "Libro de compras producción" },
   ],

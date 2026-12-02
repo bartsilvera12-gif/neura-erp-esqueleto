@@ -239,6 +239,7 @@ const MENU_STRUCTURE: MenuItem[] = [
     { label: "Catálogo de tableros", href: "/produccion/tableros" },
     { label: "Catálogo de herrajes", href: "/produccion/herrajes" },
     { label: "Contratistas", href: "/produccion/contratistas" },
+    { label: "Contratos", href: "/produccion/contratos" },
     { label: "Gastos", href: "/produccion/gastos" },
     { label: "Libro de compras producción", href: "/produccion/libro-compras" },
   ]},
