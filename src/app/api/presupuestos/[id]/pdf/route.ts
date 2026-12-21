@@ -29,11 +29,30 @@ export async function GET(request: NextRequest, ctxParams: { params: Promise<{ i
 
   const itq = await ctx.supabase
     .from("presupuesto_items")
-    .select("producto_nombre, sku, cantidad, unidad_medida, precio_unitario, iva_tipo, descuento, total")
+    .select("producto_id, producto_nombre, sku, cantidad, unidad_medida, precio_unitario, iva_tipo, descuento, total")
     .eq("empresa_id", empresaId)
     .eq("presupuesto_id", id)
     .order("created_at", { ascending: true });
-  const itemsRaw = (itq.data ?? []) as Record<string, unknown>[];
+  const itemsRaw = (itq.data ?? []) as unknown as Record<string, unknown>[];
+
+  // Nombre vigente del producto (el snapshot queda como respaldo).
+  const prodIds = Array.from(new Set(itemsRaw.map((it) => it.producto_id).filter(Boolean) as string[]));
+  if (prodIds.length > 0) {
+    const pr = await ctx.supabase
+      .from("productos")
+      .select("id, nombre, nombre_importacion")
+      .eq("empresa_id", empresaId)
+      .in("id", prodIds);
+    const vivo = new Map<string, string>();
+    for (const pd of (pr.data ?? []) as { id: string; nombre: string | null; nombre_importacion: string | null }[]) {
+      const n = (pd.nombre ?? "").trim() || (pd.nombre_importacion ?? "").trim();
+      if (n) vivo.set(pd.id, n);
+    }
+    for (const it of itemsRaw) {
+      const n = vivo.get(String(it.producto_id));
+      if (n) it.producto_nombre = n;
+    }
+  }
 
   // Emisor: datos reales del autoimpresor (razón social, RUC, dirección, teléfono).
   let emisor: PresupuestoEmisor = {

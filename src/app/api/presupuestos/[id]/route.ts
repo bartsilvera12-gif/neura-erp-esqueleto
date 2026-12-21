@@ -40,7 +40,27 @@ export async function GET(request: NextRequest, ctxParams: { params: Promise<{ i
       .order("created_at", { ascending: true });
     if (itq.error) throw new Error(itq.error.message);
 
-    return NextResponse.json(successResponse({ presupuesto: pq.data, items: itq.data ?? [] }));
+    // Nombre vigente del producto (el snapshot queda como respaldo).
+    const itemsRows = (itq.data ?? []) as unknown as Record<string, unknown>[];
+    const prodIds = Array.from(new Set(itemsRows.map((it) => it.producto_id).filter(Boolean) as string[]));
+    if (prodIds.length > 0) {
+      const pr = await ctx.supabase
+        .from("productos")
+        .select("id, nombre, nombre_importacion")
+        .eq("empresa_id", ctx.auth.empresa_id)
+        .in("id", prodIds);
+      const vivo = new Map<string, string>();
+      for (const p of (pr.data ?? []) as { id: string; nombre: string | null; nombre_importacion: string | null }[]) {
+        const n = (p.nombre ?? "").trim() || (p.nombre_importacion ?? "").trim();
+        if (n) vivo.set(p.id, n);
+      }
+      for (const it of itemsRows) {
+        const n = vivo.get(String(it.producto_id));
+        if (n) it.producto_nombre = n;
+      }
+    }
+
+    return NextResponse.json(successResponse({ presupuesto: pq.data, items: itemsRows }));
   } catch (err) {
     console.error("[/api/presupuestos/[id] GET]", err instanceof Error ? err.message : err);
     return NextResponse.json(errorResponse("No se pudo cargar el presupuesto."), { status: 500 });
