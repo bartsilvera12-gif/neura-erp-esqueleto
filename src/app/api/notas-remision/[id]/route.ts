@@ -6,9 +6,10 @@ import { esRolAdminEmpresaOGlobal } from "@/lib/auth/rol-empresa";
 import type { AppSupabaseClient } from "@/lib/supabase/schema";
 import { asegurarStockPorDeposito, filasStockDeposito, sumarStockDeposito } from "@/lib/comex/stock-deposito";
 import { esInstanciaLR } from "@/lib/inventario/campos-lr";
+import { entregaDeFactura, validarContraPendiente } from "@/lib/notas-remision/entrega-factura";
 
 const COLS =
-  "id, empresa_id, numero, fecha, emisor, ubicacion_origen_id, ubicacion_destino_id, motivo, estado, motivo_rechazo, aprobada_at, aprobada_por, transportista, ruc_transportista, conductor, ci_conductor, chapa, fecha_inicio_traslado, fecha_fin_traslado, observaciones, created_at, updated_at, destino_tipo, cliente_id, destino_nombre, destino_direccion, destino_ciudad, timbrado, marca_vehiculo, documento_origen, prueba";
+  "id, empresa_id, numero, fecha, emisor, ubicacion_origen_id, ubicacion_destino_id, motivo, estado, motivo_rechazo, aprobada_at, aprobada_por, transportista, ruc_transportista, conductor, ci_conductor, chapa, fecha_inicio_traslado, fecha_fin_traslado, observaciones, created_at, updated_at, destino_tipo, cliente_id, destino_nombre, destino_direccion, destino_ciudad, timbrado, marca_vehiculo, documento_origen, prueba, factura_id";
 
 /** GET /api/notas-remision/[id] — detalle con items + nombres de ubicación. */
 export async function GET(
@@ -149,6 +150,13 @@ export async function PUT(
     }
     if (cant.size === 0) return NextResponse.json(errorResponse("Cargá al menos 1 producto con cantidad > 0."), { status: 400 });
     const itemsNuevos = Array.from(cant, ([producto_id, cantidad]) => ({ producto_id, cantidad }));
+
+    // Nota vinculada a una factura: no se puede subir por encima de lo facturado (sin contar esta misma nota).
+    if (antes.factura_id) {
+      const ent = await entregaDeFactura(supabase, auth.empresa_id, String(antes.factura_id), antes.prueba === true, id);
+      const err = validarContraPendiente(ent.items, itemsNuevos);
+      if (err) return NextResponse.json(errorResponse(err), { status: 409 });
+    }
 
     const ubIds = destinoTipo === "deposito" ? [origenId, destinoId] : [origenId];
     const ubQ = await supabase.from("inventario_ubicaciones").select("id").eq("empresa_id", auth.empresa_id).in("id", ubIds);

@@ -96,6 +96,14 @@ export default function FacturasExportacionPage() {
   const [procesando, setProcesando] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: "ok" | "error"; texto: string } | null>(null);
   const [cobrosFactura, setCobrosFactura] = useState<FacturaExportacion | null>(null);
+  /** Estado de entrega por factura (solo las que ya tienen remisiones). */
+  const [entregas, setEntregas] = useState<Record<string, { estado: "parcial" | "total"; remisiones: number }>>({});
+  useEffect(() => {
+    fetch("/api/notas-remision/estado-facturas", { credentials: "include", cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => { if (j?.success) setEntregas(j.data?.estados ?? {}); })
+      .catch(() => undefined);
+  }, []);
 
   const cambiarModo = (prueba: boolean) => setPendiente({ tipo: "modo", prueba });
   const borrarBorrador = (f: FacturaExportacion) => setPendiente({ tipo: "borrador", f });
@@ -557,9 +565,20 @@ export default function FacturasExportacionPage() {
                         <Link
                           href={`/notas-remision/nueva?factura=${f.id}`}
                           className="rounded border border-sky-300 px-2 py-1 text-xs font-medium text-sky-700 hover:bg-sky-50"
-                          title="Hacer la nota de remisión con los datos de esta factura"
+                          title={
+                            entregas[f.id]?.estado === "total"
+                              ? "Totalmente remitida: ver las remisiones emitidas"
+                              : entregas[f.id]?.estado === "parcial"
+                                ? "Parcialmente remitida: ver las remisiones y emitir por lo pendiente"
+                                : "Hacer la nota de remisión con los datos de esta factura"
+                          }
                         >
                           Remisión
+                          {entregas[f.id] && (
+                            <span className="ml-1 text-[10px] font-normal">
+                              ({entregas[f.id].estado === "total" ? "total" : "parcial"} · {entregas[f.id].remisiones})
+                            </span>
+                          )}
                         </Link>
                       )}
                       {isAdmin && f.estado === "EMITIDA" && (

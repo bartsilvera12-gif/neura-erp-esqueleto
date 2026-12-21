@@ -58,6 +58,13 @@ export default function EmitirNRPage() {
   /** Resultado de traer un documento: agrupado, para no llenar la pantalla. */
   const [resDoc, setResDoc] = useState<{ ok: number; sinStock: string[]; sinVincular: string[]; parciales: string[] } | null>(null);
   const [verDetalleDoc, setVerDetalleDoc] = useState(false);
+  /** Remisiones ya emitidas de la factura elegida y cuánto falta remitir. */
+  type Entrega = {
+    estado: "pendiente" | "parcial" | "total";
+    remisiones: { id: string; numero: string; fecha: string; estado: string; prueba: boolean; total: number }[];
+    items?: { producto_id: string | null; descripcion: string; cantidad: number; facturada?: number; remitida?: number }[];
+  };
+  const [entrega, setEntrega] = useState<Entrega | null>(null);
   /** Timbrados activos: con cuál sale la nota. */
   type TimbradoNR = { id: string; timbrado: string; establecimiento: string; punto_expedicion: string; proximo_numero: number; activo: boolean; modo_prueba?: boolean; proximo_numero_prueba?: number; tipo?: string; historico?: boolean; vigencia_desde?: string | null; vigencia_hasta?: string | null };
   /** Número que va a salir según el modo en que esté ese timbrado. */
@@ -176,13 +183,15 @@ export default function EmitirNRPage() {
     setDocElegido(valor);
     setResDoc(null);
     setVerDetalleDoc(false);
+    setEntrega(null);
     if (!valor) { setDocOrigen(""); setFacturaId(""); return; }
     const [tipo, id] = valor.split(":");
     setFacturaId(tipo === "factura" ? id : "");
     const j = await fetch(`/api/notas-remision/origenes?tipo=${tipo}&id=${id}`, { credentials: "include", cache: "no-store" }).then((r) => r.json()).catch(() => null);
     if (!j?.success) { setError(j?.error ?? "No se pudo traer el documento."); return; }
-    const d = j.data as { documento: string; ubicacion_id?: string | null; cliente: { id: string | null; nombre: string | null; direccion: string | null; ciudad: string | null }; items: { producto_id: string | null; descripcion: string; cantidad: number }[] };
+    const d = j.data as { documento: string; ubicacion_id?: string | null; cliente: { id: string | null; nombre: string | null; direccion: string | null; ciudad: string | null }; items: { producto_id: string | null; descripcion: string; cantidad: number; facturada?: number; remitida?: number }[]; entrega?: Entrega };
     setDocOrigen(d.documento);
+    setEntrega(tipo === "factura" && d.entrega ? { ...d.entrega, items: d.items.filter((x) => x.facturada !== undefined) } : null);
     // La mercadería va al cliente del documento.
     setDestinoTipo("cliente");
     setMotivo("venta");
@@ -208,6 +217,8 @@ export default function EmitirNRPage() {
     const sinVincular: string[] = [];
     const parciales: string[] = [];
     for (const it of d.items) {
+      // Remisión parcial: lo que ya se remitió no se vuelve a cargar.
+      if (it.facturada !== undefined && it.cantidad <= 0) continue;
       const p = it.producto_id ? enStock.get(it.producto_id) : undefined;
       if (!it.producto_id) { sinVincular.push(it.descripcion); continue; }
       if (!p) { sinStock.push(it.descripcion); continue; }
@@ -257,6 +268,8 @@ export default function EmitirNRPage() {
 
   async function emitir() {
     setError(null);
+    if (enviando) return;
+    if (entrega?.estado === "total") { setError("Esta factura ya fue remitida por completo."); return; }
     if (destinoTipo === "deposito" && origen === destino) { setError("Origen y destino no pueden ser iguales."); return; }
     if (destinoTipo === "cliente" && !destNombre.trim()) { setError("Indicá a quién se envía la mercadería."); return; }
     const items = productosAgregados
@@ -509,6 +522,51 @@ export default function EmitirNRPage() {
               )}
             </select>
             <p className="mt-1 text-xs text-slate-500">Trae el cliente y los productos con sus cantidades. Después se pueden corregir.</p>
+            {entrega && (
+              <div className="mt-3 rounded-md border border-sky-200 bg-white p-3 text-xs">
+                <p className="font-semibold text-slate-800">
+                  Estado de entrega:{" "}
+                  {entrega.estado === "total" ? "Totalmente remitida" : entrega.estado === "parcial" ? "Parcialmente remitida" : "Pendiente (sin remisiones)"}
+                </p>
+                {entrega.remisiones.length > 0 && (
+                  <ul className="mt-2 space-y-1">
+                    {entrega.remisiones.map((r) => (
+                      <li key={r.id} className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono">{r.numero}</span>
+                        <span className="text-slate-500">{r.fecha?.slice(0, 10)} · {r.estado}{r.prueba ? " · prueba" : ""} · {fmt(r.total)} u.</span>
+                        <a href={`/api/notas-remision/${r.id}/imprimir`} target="_blank" rel="noopener" className="rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-50">Ver / Imprimir</a>
+                        <Link href={`/notas-remision/${r.id}/editar`} className="rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-50">Consultar</Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {entrega.items && entrega.items.length > 0 && (
+                  <table className="mt-2 w-full">
+                    <thead>
+                      <tr className="text-left text-slate-500">
+                        <th className="py-1">Producto</th>
+                        <th className="py-1 text-right">Facturado</th>
+                        <th className="py-1 text-right">Remitido</th>
+                        <th className="py-1 text-right">Pendiente</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {entrega.items.map((i, k) => (
+                        <tr key={k} className="border-t border-slate-100">
+                          <td className="py-1">{i.descripcion}</td>
+                          <td className="py-1 text-right tabular-nums">{fmt(i.facturada ?? 0)}</td>
+                          <td className="py-1 text-right tabular-nums">{fmt(i.remitida ?? 0)}</td>
+                          <td className="py-1 text-right tabular-nums font-semibold">{fmt(i.cantidad)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {entrega.estado === "total" && (
+                  <p className="mt-2 font-medium text-emerald-800">Ya se remitió todo: podés consultar e imprimir las remisiones, pero no emitir otra.</p>
+                )}
+              </div>
+            )}
             {resDoc && (
               <div className="mt-2 space-y-1 text-xs">
                 <p className={resDoc.ok ? "font-medium text-emerald-800" : "font-medium text-rose-700"}>
@@ -679,7 +737,7 @@ export default function EmitirNRPage() {
 
       <div className="flex justify-end gap-2">
         <button type="button" onClick={() => router.push("/notas-remision")} className="zx-surface rounded-md px-5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Cancelar</button>
-        <button type="button" onClick={emitir} disabled={enviando} className="rounded-md bg-gradient-to-r from-emerald-600 to-emerald-700 px-6 py-2 text-sm font-semibold text-white shadow-sm hover:shadow-md inline-flex items-center gap-2 disabled:opacity-60">
+        <button type="button" onClick={emitir} disabled={enviando || entrega?.estado === "total"} className="rounded-md bg-gradient-to-r from-emerald-600 to-emerald-700 px-6 py-2 text-sm font-semibold text-white shadow-sm hover:shadow-md inline-flex items-center gap-2 disabled:opacity-60">
           <Send className="h-4 w-4" />
           {enviando ? "Emitiendo…" : "Emitir NR"}
         </button>

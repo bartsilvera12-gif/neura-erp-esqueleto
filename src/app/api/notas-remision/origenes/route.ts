@@ -4,6 +4,7 @@ import { successResponse, errorResponse } from "@/lib/api/response";
 import { API_ERRORS } from "@/lib/api/errors";
 import { traerTodo } from "@/lib/comex/server";
 import { armarBuscadorPorCodigo } from "@/lib/productos/buscar-por-codigo";
+import { entregaDeFactura } from "@/lib/notas-remision/entrega-factura";
 
 /**
  * Documentos desde los que se puede armar una nota de remisión o una factura
@@ -39,11 +40,25 @@ export async function GET(request: NextRequest) {
         );
         buscar = armarBuscadorPorCodigo(prods);
       }
+      // Lo ya remitido (sin contar rechazadas): la nota nueva trae solo lo pendiente.
+      const ent = await entregaDeFactura(supabase, emp, id, false);
+      const pend = new Map(ent.items.map((x) => [x.producto_id as string, x]));
+      const vistos = new Set<string>();
+      const itemsOut: { producto_id: string | null; descripcion: string; cantidad: number; facturada: number; remitida: number }[] = [];
+      for (const x of lineas) {
+        const pid = x.producto_id ?? buscar?.(x.codigo)?.id ?? null;
+        if (!pid) { itemsOut.push({ producto_id: null, descripcion: x.descripcion, cantidad: Number(x.cantidad), facturada: Number(x.cantidad), remitida: 0 }); continue; }
+        if (vistos.has(pid)) continue;
+        vistos.add(pid);
+        const p = pend.get(pid);
+        itemsOut.push({ producto_id: pid, descripcion: x.descripcion, cantidad: p?.pendiente ?? Number(x.cantidad), facturada: p?.facturada ?? Number(x.cantidad), remitida: p?.remitida ?? 0 });
+      }
       return NextResponse.json(
         successResponse({
           documento: `Factura ${c.numero_formateado ?? ""}`.trim(),
           cliente: { id: c.cliente_id, nombre: c.cliente_nombre, direccion: c.cliente_direccion, ciudad: c.cliente_ciudad },
-          items: lineas.map((x) => ({ producto_id: x.producto_id ?? buscar?.(x.codigo)?.id ?? null, descripcion: x.descripcion, cantidad: Number(x.cantidad) })),
+          items: itemsOut,
+          entrega: { estado: ent.estado, remisiones: ent.remisiones },
         })
       );
     }

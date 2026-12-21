@@ -5,6 +5,7 @@ import { API_ERRORS } from "@/lib/api/errors";
 import type { AppSupabaseClient } from "@/lib/supabase/schema";
 import { filasStockDeposito, stockEnDeposito, type ProdStock } from "@/lib/comex/stock-deposito";
 import { esInstanciaLR } from "@/lib/inventario/campos-lr";
+import { entregaDeFactura, validarContraPendiente } from "@/lib/notas-remision/entrega-factura";
 
 const COLS =
   "id, empresa_id, numero, fecha, emisor, ubicacion_origen_id, ubicacion_destino_id, motivo, estado, motivo_rechazo, aprobada_at, aprobada_por, transportista, ruc_transportista, conductor, ci_conductor, chapa, fecha_inicio_traslado, fecha_fin_traslado, observaciones, created_at, updated_at, destino_tipo, cliente_id, destino_nombre, destino_direccion, destino_ciudad, timbrado, marca_vehiculo, documento_origen, prueba";
@@ -120,20 +121,15 @@ export async function POST(request: NextRequest) {
     // Bloquear duplicados: si la factura ya tiene una nota de remisión, no permitir crear otra.
     // Un administrador puede borrar la nota anterior (que limpia facturas_exportacion.nota_remision)
     // y recién ahí volver a emitir.
+    // (el control contra lo ya remitido se hace más abajo, cuando se sabe si la nota es de prueba)
     if (body.factura_id) {
       const { data: facExistente } = await supabase
         .from("facturas_exportacion")
-        .select("nota_remision")
+        .select("id")
         .eq("empresa_id", auth.empresa_id)
         .eq("id", body.factura_id)
         .maybeSingle();
-      const notaPrevia = (facExistente as { nota_remision: string | null } | null)?.nota_remision;
-      if (notaPrevia) {
-        return NextResponse.json(
-          errorResponse(`Esta factura ya tiene la nota de remisión ${notaPrevia}. Para emitir otra, un administrador debe eliminar la nota anterior.`),
-          { status: 409 }
-        );
-      }
+      if (!facExistente) return NextResponse.json(errorResponse("La factura de origen no existe."), { status: 404 });
     }
     if (destinoTipo === "deposito") {
       if (!destinoId) return NextResponse.json(errorResponse("Depósito de destino obligatorio."), { status: 400 });
@@ -226,6 +222,13 @@ export async function POST(request: NextRequest) {
     // En modo prueba la numeración sale de un contador aparte: no gasta la real.
     const enPrueba = cfg?.modo_prueba !== false;
     const campoNro = enPrueba ? "proximo_numero_prueba" : "proximo_numero";
+    // Remisiones parciales: solo se puede remitir lo facturado que todavía no salió (sin contar las rechazadas).
+    const notaDePrueba = !!cfg?.timbrado && enPrueba;
+    if (body.factura_id) {
+      const ent = await entregaDeFactura(supabase, auth.empresa_id, body.factura_id, notaDePrueba);
+      const err = validarContraPendiente(ent.items, items);
+      if (err) return NextResponse.json(errorResponse(err), { status: 409 });
+    }
     if (cfg?.timbrado) {
       // Se reserva el número: si dos personas emiten a la vez, solo una se lo queda y la otra reintenta.
       let reservado: number | null = null;
@@ -270,6 +273,7 @@ export async function POST(request: NextRequest) {
         chapa: body.chapa?.trim() || null,
         marca_vehiculo: body.marca_vehiculo?.trim() || null,
         documento_origen: body.documento_origen?.trim().slice(0, 120) || null,
+        factura_id: body.factura_id || null,
         timbrado,
         timbrado_config_id: timbradoId,
         prueba: !!cfg?.timbrado && enPrueba,
@@ -293,6 +297,22 @@ export async function POST(request: NextRequest) {
       // Rollback best-effort
       await supabase.from("notas_remision").delete().eq("id", nr.id);
       return NextResponse.json(errorResponse(`Items: ${insItems.error.message}`), { status: 400 });
+    }
+
+    // Doble clic / dos personas a la vez: se vuelve a controlar con la nota ya guardada.
+    // Las notas se cuentan por orden de creación; si esta ya no entra, se descarta.
+    if (body.factura_id) {
+      const ent2 = await entregaDeFactura(supabase, auth.empresa_id, body.factura_id, notaDePrueba);
+      const sobra = ent2.items.some((i) => i.remitida > i.facturada + 1e-9);
+      if (sobra) {
+        const ent3 = await entregaDeFactura(supabase, auth.empresa_id, body.factura_id, notaDePrueba, nr.id);
+        const noEntra = validarContraPendiente(ent3.items, items);
+        if (noEntra) {
+          await supabase.from("notas_remision_items").delete().eq("nota_remision_id", nr.id);
+          await supabase.from("notas_remision").delete().eq("id", nr.id);
+          return NextResponse.json(errorResponse(`${noEntra} (Otra remisión se emitió al mismo tiempo.)`), { status: 409 });
+        }
+      }
     }
 
     // Si salió de una factura, queda anotada en ella (y así sale impresa).
