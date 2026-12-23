@@ -175,6 +175,36 @@ function wrapByChars(text: string, maxChars: number): string[] {
   return out.filter(Boolean);
 }
 
+const KUDE_DESC_MAX_W = 146;
+const KUDE_FSZ = 6.5;
+
+/** Parte la descripción en líneas según el ancho real de la columna (palabras largas se cortan por ancho). */
+function wrapDesc(text: string, font: PDFFont, size: number, maxW: number): string[] {
+  const words = text.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  if (words.length === 0) return [""];
+  const lines: string[] = [];
+  let cur = "";
+  for (let w of words) {
+    while (font.widthOfTextAtSize(w, size) > maxW && w.length > 1) {
+      let n = w.length - 1;
+      while (n > 1 && font.widthOfTextAtSize(w.slice(0, n), size) > maxW) n--;
+      if (cur) {
+        lines.push(cur);
+        cur = "";
+      }
+      lines.push(w.slice(0, n));
+      w = w.slice(n);
+    }
+    const cand = cur ? `${cur} ${w}` : w;
+    if (cur && font.widthOfTextAtSize(cand, size) > maxW) {
+      lines.push(cur);
+      cur = w;
+    } else cur = cand;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
 function drawLabelValue(
   page: PDFPage,
   x: number,
@@ -212,7 +242,9 @@ function drawTableChunk(
   const fsz = 6.5;
   const headH = 16;
   const rowH = 11;
-  const bodyH = Math.max(14, items.length * rowH + 8);
+  const descLines = items.map((it) => wrapDesc(it.descripcion, font, fsz, KUDE_DESC_MAX_W));
+  const totalLines = descLines.reduce((a, l) => a + l.length, 0);
+  const bodyH = Math.max(14, totalLines * rowH + 8);
   const totalH = headH + bodyH;
 
   drawRectFromTop(page, margin, fromTop, innerW, totalH, { fill: rgb(1, 1, 1), border: primary });
@@ -245,17 +277,20 @@ function drawTableChunk(
   drawH("10%", x10, true);
 
   let rowBaseline = fromTop + headH + 9;
-  for (const row of items) {
+  for (let i = 0; i < items.length; i++) {
+    const row = items[i];
     const yb = baselineFromTop(page, rowBaseline);
     page.drawText(trunc(row.codigo, 10), { x: xCod, y: yb, size: fsz, font, color: BLACK });
-    page.drawText(trunc(row.descripcion, 40), { x: xDesc, y: yb, size: fsz, font, color: BLACK });
+    descLines[i].forEach((ln, k) => {
+      page.drawText(ln, { x: xDesc, y: baselineFromTop(page, rowBaseline + k * rowH), size: fsz, font, color: BLACK });
+    });
     page.drawText(trunc(row.unidadMedida, 8), { x: xUm, y: yb, size: fsz, font, color: BLACK });
     page.drawText(formatMonto(row.precioUnit, parsed.monedaCodigo), { x: xPr, y: yb, size: fsz, font, color: BLACK });
     page.drawText(row.cantidad || "—", { x: xCan, y: yb, size: fsz, font, color: BLACK });
     page.drawText(formatMonto(row.montoExenta, parsed.monedaCodigo), { x: xEx, y: yb, size: fsz, font, color: BLACK });
     page.drawText(formatMonto(row.montoGrav5, parsed.monedaCodigo), { x: x5, y: yb, size: fsz, font, color: BLACK });
     page.drawText(formatMonto(row.montoGrav10, parsed.monedaCodigo), { x: x10, y: yb, size: fsz, font, color: BLACK });
-    rowBaseline += rowH;
+    rowBaseline += rowH * descLines[i].length;
   }
 
   return fromTop + totalH + 10;
@@ -512,8 +547,16 @@ export async function buildKudePdfBuffer(input: BuildKudePdfInput): Promise<Buff
       cursorTop = margin;
       room = A4_H - cursorTop - footerReserve;
     }
-    const maxRows = Math.max(1, Math.floor((room - headH - 12) / rowH));
-    const slice = items.slice(idx, idx + maxRows);
+    const maxLines = Math.max(1, Math.floor((room - headH - 12) / rowH));
+    let usedLines = 0;
+    let take = 0;
+    while (idx + take < items.length) {
+      const n = wrapDesc(items[idx + take].descripcion, font, KUDE_FSZ, KUDE_DESC_MAX_W).length;
+      if (take > 0 && usedLines + n > maxLines) break;
+      usedLines += n;
+      take++;
+    }
+    const slice = items.slice(idx, idx + take);
     if (slice.length === 0) {
       page = pdfDoc.addPage([A4_W, A4_H]);
       cursorTop = margin;
