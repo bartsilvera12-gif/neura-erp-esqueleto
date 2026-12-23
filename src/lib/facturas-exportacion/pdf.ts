@@ -42,6 +42,31 @@ function fit(text: string, font: PDFFont, size: number, maxW: number): string {
   return s.length < text.length ? s.slice(0, -1) + "…" : s;
 }
 
+/** Parte un texto en renglones que entren en maxW (corta palabras muy largas). */
+function envolver(s: string, font: PDFFont, size: number, maxW: number): string[] {
+  const lineas: string[] = [];
+  let actual = "";
+  for (const palabra of s.split(/\s+/).filter(Boolean)) {
+    let p = palabra;
+    const prueba = actual ? `${actual} ${p}` : p;
+    if (font.widthOfTextAtSize(prueba, size) <= maxW) {
+      actual = prueba;
+      continue;
+    }
+    if (actual) lineas.push(actual);
+    actual = "";
+    while (font.widthOfTextAtSize(p, size) > maxW && p.length > 1) {
+      let n = p.length - 1;
+      while (n > 1 && font.widthOfTextAtSize(p.slice(0, n), size) > maxW) n--;
+      lineas.push(p.slice(0, n));
+      p = p.slice(n);
+    }
+    actual = p;
+  }
+  if (actual) lineas.push(actual);
+  return lineas.length ? lineas : [""];
+}
+
 function text(c: Ctx, s: string, x: number, t: number, size = 9, font?: PDFFont, color = TINTA, maxW?: number) {
   const f = font ?? c.reg;
   const v = maxW ? fit(s, f, size, maxW) : s;
@@ -249,7 +274,9 @@ export async function buildFacturaExportacionPdf(
   const items = f.items ?? [];
   items.forEach((it, i) => {
     const extra = Number(it.descuento) > 0 ? `Descuento: ${num(Number(it.descuento))}` : "";
-    const alto = extra ? rowH + 9 : rowH;
+    const descTxt = `${!sinUnidad && it.codigo ? `${it.codigo}  ` : ""}${it.descripcion}`.toUpperCase();
+    const descLineas = envolver(descTxt, reg, 8, colW[2] - 10);
+    const alto = rowH + (descLineas.length - 1) * 9 + (extra ? 9 : 0);
     // Pasa a otra página si no entra; el último ítem además necesita lugar para los totales.
     if (y + alto > pageLimit || (i === items.length - 1 && y + alto > bottomLimit)) {
       drawBody(tableTop + 20, esExpo ? y + 4 : pageLimit);
@@ -270,9 +297,8 @@ export async function buildFacturaExportacionPdf(
       const wu = reg.widthOfTextAtSize(uni, 7.5);
       text(c, uni, colX[1] + (colW[1] - wu) / 2, base, 7.5, reg, TINTA, colW[1] - 4);
     }
-    const desc = `${!sinUnidad && it.codigo ? `${it.codigo}  ` : ""}${it.descripcion}`.toUpperCase();
-    text(c, desc, colX[2] + 6, base, 8, reg, TINTA, colW[2] - 10);
-    if (extra) text(c, extra, colX[2] + 6, base + 9, 6.8, reg, GRIS, colW[2] - 10);
+    descLineas.forEach((l, k) => text(c, l, colX[2] + 6, base + k * 9, 8, reg, TINTA));
+    if (extra) text(c, extra, colX[2] + 6, base + descLineas.length * 9, 6.8, reg, GRIS, colW[2] - 10);
     textRight(c, num(it.precio_unitario), colX[3] + colW[3] - 6, base, 8.5);
     textRight(c, num(iva === "EXENTA" ? it.subtotal : 0), colX[4] + colW[4] - 6, base, 8.5);
     textRight(c, num(iva === "5" ? it.subtotal : 0), colX[5] + colW[5] - 6, base, 8.5);
